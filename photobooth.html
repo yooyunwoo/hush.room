@@ -18,6 +18,26 @@
   #count { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:120px; font-family:Georgia,serif; color:#fff; text-shadow:0 0 30px rgba(0,0,0,.6); pointer-events:none; }
   #flash { position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity .35s ease-out; }
   #shotNo { position:absolute; top:12px; left:14px; font-size:13px; letter-spacing:.15em; color:#fff; opacity:.85; }
+  /* 포즈 제안: 화면 아래쪽 가운데 작은 말풍선 */
+  #pose { position:absolute; left:50%; bottom:16px; transform:translateX(-50%); padding:7px 14px; border-radius:999px;
+          background:rgba(0,0,0,.55); color:#fff; font-size:14px; letter-spacing:.02em; white-space:nowrap;
+          backdrop-filter:blur(4px); opacity:0; transition:opacity .3s; pointer-events:none; }
+  #pose.show { opacity:1; }
+  /* 암실 현상: 붉은 안전등 아래에서 사진이 천천히 떠오름 */
+  body.darkroom { background:radial-gradient(ellipse at 50% 35%, #3b0a0a 0%, #160404 60%, #0c0202 100%); }
+  body.darkroom header { opacity:.35; transition:opacity .6s; }
+  #result.developing { animation:develop 4.2s ease-in forwards; }
+  @keyframes develop {
+    0%   { filter:brightness(0) sepia(1) saturate(5) hue-rotate(-30deg); }
+    35%  { filter:brightness(.35) sepia(1) saturate(4) hue-rotate(-30deg) contrast(1.4) blur(1.5px); }
+    75%  { filter:brightness(.85) sepia(.6) saturate(2) hue-rotate(-20deg) contrast(1.15) blur(.4px); }
+    100% { filter:none; }
+  }
+  #resultWrap.developing .panel { opacity:.25; pointer-events:none; transition:opacity .4s; }
+  #developNote { position:fixed; left:50%; top:80px; transform:translateX(-50%); color:#ff8a7a; font-size:13px;
+                 letter-spacing:.3em; opacity:0; transition:opacity .4s; pointer-events:none; }
+  body.darkroom #developNote { opacity:.9; animation:blink 1.4s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity:.35; } }
   #thumbs { display:flex; gap:6px; margin-top:10px; }
   #thumbs canvas { width:64px; border-radius:2px; opacity:.9; }
   .panel { width:290px; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:18px; max-height:calc(100vh - 140px); overflow-y:auto; }
@@ -70,6 +90,7 @@
     <div class="stage">
       <canvas id="preview"></canvas>
       <div id="shotNo"></div>
+      <div id="pose"></div>
       <div id="count"></div>
       <div id="flash"></div>
     </div>
@@ -98,6 +119,14 @@
       <div class="opts" id="timers"></div>
     </div>
     <div class="group">
+      <h3>포즈 제안</h3>
+      <div class="opts" id="poses"></div>
+    </div>
+    <div class="group">
+      <h3>효과음</h3>
+      <div class="opts" id="sounds"></div>
+    </div>
+    <div class="group">
       <h3>화면 조명</h3>
       <div class="opts" id="lights"></div>
       <div class="hint" style="text-align:left">촬영하는 동안 화면이 하얗게 켜져 얼굴을 밝혀줘요. 노트북 화면 밝기를 최대로 하면 더 좋아요.</div>
@@ -107,6 +136,7 @@
   </div>
 </main>
 
+<div id="developNote">developing</div>
 <div id="resultWrap">
   <canvas id="result"></canvas>
   <div class="panel">
@@ -144,6 +174,53 @@ const LAYOUTS = {
 const FRAMES = { '#0b0b0b':'#e8e8e8', '#f4f1ea':'#333', '#ffffff':'#333', '#e9d8d6':'#5a4040' };
 const TIMERS = { 3:'3초', 5:'5초' };
 const LIGHTS = { on:'켜기', off:'끄기' };
+const POSE_OPTS = { on:'켜기', off:'끄기' };
+const SOUND_OPTS = { on:'켜기', off:'끄기' };
+// 노트북 앞에 앉아서 할 수 있는 포즈 (얼굴·손·상체 위주, 1명이든 2명이든 가능)
+const POSES = [
+  '쉿, 검지를 입술에', '눈 감고 3초', '턱 괴기', '한 손으로 얼굴 반 가리기',
+  '카메라 말고 옆 보기', '머리카락 넘기기', '볼 부풀리기', '윙크',
+  '고개 살짝 기울이기', '렌즈에 가까이 다가가기', '멀리 기대 앉기', '손가락 하트',
+  '입술 삐죽', '놀란 척', '웃음 참기', '멍때리기',
+  '양손으로 볼 감싸기', '손가락으로 프레임 만들기', '위를 올려다보기', '아래 내려다보기',
+  '하품하는 척', '손등에 턱 올리기', '눈만 빼꼼 (손으로 입 가리기)', '어깨 너머로 돌아보기',
+  '둘이면 볼 맞대기', '둘이면 귓속말하는 척', '둘이면 서로 보기', '둘이면 이마 맞대기',
+];
+function pickPoses(n) {
+  const pool = [...POSES];
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  return pool.slice(0, n);
+}
+
+// ---- 효과음 (파일 없이 Web Audio로 합성) ----
+let audioCtx = null;
+function audio() {
+  if (state.sound !== 'on') return null;
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+function noiseBurst(ac, at, dur, freq, gain) {
+  const len = Math.ceil(ac.sampleRate * dur);
+  const buf = ac.createBuffer(1, len, ac.sampleRate), ch = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
+  const src = ac.createBufferSource(); src.buffer = buf;
+  const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = freq; bp.Q.value = 0.9;
+  const g = ac.createGain(); g.gain.value = gain;
+  src.connect(bp).connect(g).connect(ac.destination);
+  src.start(at);
+}
+function playShutter() {   // 찰칵 (셔터 열림 + 닫힘)
+  const ac = audio(); if (!ac) return;
+  const t = ac.currentTime;
+  noiseBurst(ac, t, 0.035, 2600, 0.9);
+  noiseBurst(ac, t + 0.07, 0.05, 1500, 0.7);
+}
+function playWind() {   // 필름 감기 (드르륵)
+  const ac = audio(); if (!ac) return;
+  const t = ac.currentTime;
+  for (let i = 0; i < 7; i++) noiseBurst(ac, t + 0.12 + i * 0.045, 0.02, 3800, 0.22);
+}
 const ZOOMS = { 1:'1x', 1.5:'1.5x' };
 
 // 기본 LUT 필터 (.cube 파일을 변환해서 페이지 안에 넣어 둠)
@@ -165,7 +242,7 @@ const BUILTIN_LUTS = [
 
 const state = {
   filter: 'bw',   // 페이지를 열면 항상 noir로 시작
-  layout:'grid', frame:'#0b0b0b', timer:3, light:'on', zoom:1, clips:[], shooting:false, raw:[],
+  layout:'grid', frame:'#0b0b0b', timer:3, light:'on', pose:'on', sound:'on', zoom:1, clips:[], shooting:false, raw:[],
   filters: BUILTIN_LUTS,
 };
 if (!BUILTIN[state.filter] && !state.filters.find(f => f.id === state.filter)) state.filter = 'bw';
@@ -428,16 +505,22 @@ async function shoot() {
   thumbs.innerHTML = '';
   document.getElementById('start').disabled = true;
   if (state.light === 'on') { document.body.classList.add('lit'); await sleep(600); }   // 웹캠 노출이 밝아진 조명에 적응할 시간
+  const poseEl = document.getElementById('pose');
+  const poses = pickPoses(4);
   for (let n = 1; n <= 4; n++) {
     shotNoEl.textContent = `${n} / 4`;
+    if (state.pose === 'on') { poseEl.textContent = poses[n - 1]; poseEl.classList.add('show'); }
     for (let t = state.timer; t > 0; t--) { countEl.textContent = t; await sleep(1000); }
     countEl.textContent = '';
     const raw = captureRaw();
+    playShutter();
+    poseEl.classList.remove('show');
     const shotAt = performance.now();
     state.raw.push(raw);
     await sleep(80);   // 셔터 순간 프레임이 버퍼에 들어갈 시간
     const frames = camBuf.filter(fr => fr.t >= shotAt - VIDEO_SEC * 1000 - 100 && fr.t <= shotAt + 40);
     state.clips.push({ shotAt, frames });
+    if (n < 4) setTimeout(playWind, 250);
     flashEl.style.transition = 'none'; flashEl.style.opacity = 1;
     requestAnimationFrame(() => { flashEl.style.transition = 'opacity .4s ease-out'; flashEl.style.opacity = 0; });
     const t = document.createElement('canvas');
@@ -456,43 +539,6 @@ async function shoot() {
 // ================= 결과 합성 =================
 const result = document.getElementById('result');
 const resultShown = () => document.getElementById('resultWrap').style.display === 'flex';
-// 7-세그먼트 숫자 (옛날 필름 카메라 날짜처럼) - 오른쪽 아래 기준으로 그림
-const SEG = { '0':'abcdef', '1':'bc', '2':'abdeg', '3':'abcdg', '4':'bcfg', '5':'acdfg', '6':'acdefg', '7':'abc', '8':'abcdefg', '9':'abcdfg' };
-function drawDateStamp(ctx, text, right, bottom, h) {
-  const w = h * 0.5, t = h * 0.13, gap = h * 0.22, sp = h * 0.32;
-  const width = [...text].reduce((acc, ch) => acc + (ch === ' ' ? sp : ch === "'" ? t * 2.2 : w + gap), 0);
-  const top = bottom - h;
-  let x = right - width;
-  const segs = [];
-  for (const ch of text) {
-    if (ch === ' ') { x += sp; continue; }
-    if (ch === "'") { segs.push([x, top, t * 0.9, h * 0.28]); x += t * 2.2; continue; }
-    const on = SEG[ch] || '', k = 0.12 * h;   // k: 숫자 기울기
-    const half = h / 2;
-    const sk = (sx, sy, sw, shh) => segs.push([sx + k * (1 - (sy - top) / h), sy, sw, shh]);
-    if (on.includes('a')) sk(x + t * 0.6, top, w - t * 1.2, t);
-    if (on.includes('g')) sk(x + t * 0.6, top + half - t / 2, w - t * 1.2, t);
-    if (on.includes('d')) sk(x + t * 0.6, top + h - t, w - t * 1.2, t);
-    if (on.includes('f')) sk(x, top + t * 0.6, t, half - t * 0.9);
-    if (on.includes('b')) sk(x + w - t, top + t * 0.6, t, half - t * 0.9);
-    if (on.includes('e')) sk(x, top + half + t * 0.3, t, half - t * 0.9);
-    if (on.includes('c')) sk(x + w - t, top + half + t * 0.3, t, half - t * 0.9);
-    x += w + gap;
-  }
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  // 번진 빛 → 선명한 숫자 순서로 두 번 그려서 필름에 찍힌 느낌
-  ctx.fillStyle = 'rgba(255,120,30,0.55)';
-  ctx.shadowColor = 'rgba(255,110,20,0.95)';
-  ctx.shadowBlur = h * 0.6;
-  segs.forEach(r => ctx.fillRect(...r));
-  ctx.globalCompositeOperation = 'source-over';   // 선명한 숫자는 밝은 배경에서도 주황색으로
-  ctx.shadowBlur = h * 0.15;
-  ctx.fillStyle = 'rgba(255,145,45,0.92)';
-  segs.forEach(r => ctx.fillRect(...r));
-  ctx.restore();
-}
-
 function filteredCell(src, seed) {
   const c = document.createElement('canvas');
   c.width = src.width; c.height = src.height;
@@ -513,17 +559,19 @@ function drawLayout(canvas, cells, even = false) {
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = state.frame; ctx.fillRect(0, 0, W, H);
   cells.forEach((c, i) => ctx.drawImage(c, m + (i % cols) * (cw + gap), m + Math.floor(i / cols) * (ch + gap)));
-  // 마지막 컷 오른쪽 아래에 필름 카메라 날짜 스탬프
-  const last = cells.length - 1;
-  const lx = m + (last % cols) * (cw + gap), ly = m + Math.floor(last / cols) * (ch + gap);
+  // 하단: hush.room 로고 + 그 아래 고딕 날짜
   const now = new Date();
-  const stamp = `'${String(now.getFullYear()).slice(2)} ${String(now.getMonth()+1).padStart(2,' ')} ${String(now.getDate()).padStart(2,' ')}`;
-  const dh = Math.round(Math.min(cw, ch) * 0.055);
-  drawDateStamp(ctx, stamp, lx + cw - Math.round(cw * 0.07), ly + ch - Math.round(ch * 0.05), dh);
+  const date = `${now.getFullYear()}.${String(now.getMonth()+1).padStart(2,'0')}.${String(now.getDate()).padStart(2,'0')}`;
   const baseY = H - m - foot/2 + gap/2;
   ctx.fillStyle = FRAMES[state.frame]; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.font = `${Math.round(cw*0.08)}px Yangjin, Georgia, serif`;
-  ctx.fillText(BRAND, W/2, baseY);
+  ctx.fillText(BRAND, W/2, baseY - cw*0.025);
+  ctx.save();
+  ctx.font = `500 ${Math.round(cw*0.03)}px "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif`;
+  ctx.letterSpacing = `${(cw*0.006).toFixed(1)}px`;
+  ctx.globalAlpha = 0.6;
+  ctx.fillText(date, W/2, baseY + cw*0.055);
+  ctx.restore();
 }
 function compose() {
   if (!state.raw.length) return;
@@ -636,9 +684,19 @@ async function saveCuts() {
   btn.disabled = false;
 }
 function showResult() {
+  const wrap = document.getElementById('resultWrap');
   document.getElementById('booth').style.display = 'none';
-  document.getElementById('resultWrap').style.display = 'flex';
+  wrap.style.display = 'flex';
   compose();
+  // 붉은 안전등 아래에서 사진이 천천히 현상됨 (화면 연출만, 저장되는 사진에는 영향 없음)
+  document.body.classList.add('darkroom');
+  wrap.classList.add('developing');
+  result.classList.remove('developing'); void result.offsetWidth; result.classList.add('developing');
+  setTimeout(() => {
+    document.body.classList.remove('darkroom');
+    wrap.classList.remove('developing');
+    result.classList.remove('developing');
+  }, 4300);
 }
 
 // ================= UI =================
@@ -687,6 +745,8 @@ function refreshUI() {
   buildOpts(document.getElementById('layouts'), LAYOUTS, 'layout', () => { if (!state.shooting) { sizePreview(); thumbs.innerHTML=''; } });
   buildOpts(document.getElementById('timers'), TIMERS, 'timer');
   buildOpts(document.getElementById('lights'), LIGHTS, 'light');
+  buildOpts(document.getElementById('poses'), POSE_OPTS, 'pose');
+  buildOpts(document.getElementById('sounds'), SOUND_OPTS, 'sound');
   buildOpts(document.getElementById('zooms'), ZOOMS, 'zoom');
   buildSwatches(document.getElementById('frames'));
   buildSwatches(document.getElementById('frames2'), compose);
