@@ -12,7 +12,6 @@
   body { margin:0; background:var(--bg); color:var(--text); font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif; min-height:100vh; }
   header { text-align:center; padding:28px 0 8px; }
   header h1 { margin:0; font-family: Yangjin, Georgia, serif; font-weight:400; letter-spacing:.04em; font-size:34px; }
-  header p { margin:6px 0 0; color:var(--muted); font-size:13px; letter-spacing:.1em; }
   main { display:flex; gap:28px; justify-content:center; align-items:flex-start; padding:20px; flex-wrap:wrap; }
   .stage { position:relative; background:#000; border-radius:4px; overflow:hidden; box-shadow:0 10px 40px rgba(0,0,0,.5); }
   #preview { display:block; max-width:min(70vw, 640px); max-height:70vh; }
@@ -38,7 +37,7 @@
   .hint { color:var(--muted); font-size:12px; margin-top:8px; text-align:center; }
   #resultWrap { display:none; flex-direction:column; align-items:center; gap:14px; padding:10px 20px 40px; }
   #result { max-width:min(90vw, 520px); max-height:80vh; box-shadow:0 10px 40px rgba(0,0,0,.6); }
-  .row { display:flex; gap:10px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
   .row .big { width:auto; padding:12px 26px; margin-top:0; }
   .editor { border:1px solid var(--line); border-radius:6px; padding:12px; background:#181818; }
   .editor h4 { margin:0 0 8px; font-size:13px; font-weight:600; }
@@ -64,7 +63,6 @@
 <body>
 <header>
   <h1>hush.room</h1>
-  <p>4컷 · 노트북 카메라 · 내 필터</p>
 </header>
 <div id="err"></div>
 
@@ -114,7 +112,8 @@
   <canvas id="result"></canvas>
   <div class="row">
     <button class="big" id="save">사진 저장</button>
-    <button class="big ghost" id="saveClip">움짤 저장</button>
+    <button class="big ghost" id="saveClip">영상 저장</button>
+    <button class="big ghost" id="saveCuts">컷 따로 저장</button>
     <button class="big ghost" id="again">다시 찍기</button>
   </div>
   <div class="hint">색감·프레임을 바꾸면 결과에도 바로 반영돼요</div>
@@ -362,9 +361,31 @@ function sizePreview() {
   preview.height = 480; preview.width = Math.round(480 * a);
 }
 function loop() {
-  renderFrame(pctx, preview.width, preview.height, state.filter, performance.now() / 20000);
+  if (document.getElementById('booth').style.display !== 'none') {
+    renderFrame(pctx, preview.width, preview.height, state.filter, performance.now() / 20000);
+    recordBuffer();
+  }
   requestAnimationFrame(loop);
 }
+
+// ---- 영상용: 최근 5초 화면을 1초에 15장씩 계속 저장해 둠 ----
+const VIDEO_FPS = 15, VIDEO_SEC = 5, BUF_H = 320;
+const camBuf = [];   // { t, img(ImageData) }
+const bufCanvas = document.createElement('canvas');
+const bufCtx = bufCanvas.getContext('2d', { willReadFrequently:true });
+let nextBufAt = 0;
+function recordBuffer() {
+  const now = performance.now();
+  if (now < nextBufAt) return;
+  nextBufAt = Math.max(nextBufAt + 1000 / VIDEO_FPS, now - 1000 / VIDEO_FPS);
+  const a = LAYOUTS[state.layout].cellAspect;
+  const w = Math.round(BUF_H * a / 2) * 2;
+  if (bufCanvas.width !== w || bufCanvas.height !== BUF_H) { bufCanvas.width = w; bufCanvas.height = BUF_H; camBuf.length = 0; }   // 비율이 바뀌면 새로 시작
+  renderFrame(bufCtx, w, BUF_H, 'none');
+  camBuf.push({ t: now, img: bufCtx.getImageData(0, 0, w, BUF_H) });
+  while (camBuf.length && camBuf[0].t < now - (VIDEO_SEC + 0.5) * 1000) camBuf.shift();
+}
+function releaseClips() { state.clips = []; }
 
 // ================= 촬영 =================
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -373,14 +394,6 @@ const flashEl = document.getElementById('flash');
 const shotNoEl = document.getElementById('shotNo');
 const thumbs = document.getElementById('thumbs');
 
-const CLIP_FPS = 8, CLIP_SEC = 1.5;   // 셔터 직전 1.5초를 초당 8장으로 저장
-function captureClipFrame() {
-  const a = LAYOUTS[state.layout].cellAspect;
-  const c = document.createElement('canvas');
-  c.height = 400; c.width = Math.round(400 * a / 2) * 2;
-  renderFrame(c.getContext('2d'), c.width, c.height, 'none');
-  return c;
-}
 function captureRaw() {
   const a = LAYOUTS[state.layout].cellAspect;
   const H = Math.min(video.videoHeight, 900);
@@ -393,27 +406,20 @@ function captureRaw() {
 
 async function shoot() {
   if (state.shooting || !video.videoWidth) return;
-  state.shooting = true; state.raw = []; state.clips = [];
+  state.shooting = true; state.raw = []; releaseClips();
   thumbs.innerHTML = '';
   document.getElementById('start').disabled = true;
   if (state.light === 'on') { document.body.classList.add('lit'); await sleep(600); }   // 웹캠 노출이 밝아진 조명에 적응할 시간
   for (let n = 1; n <= 4; n++) {
     shotNoEl.textContent = `${n} / 4`;
-    // 카운트다운 (마지막 1.5초는 움짤용 프레임도 저장)
-    const clip = [], total = state.timer * 1000, start = performance.now();
-    let nextClip = start + total - CLIP_SEC * 1000;
-    while (true) {
-      const now = performance.now(), left = total - (now - start);
-      if (left <= 0) break;
-      countEl.textContent = Math.ceil(left / 1000);
-      if (now >= nextClip) { clip.push(captureClipFrame()); nextClip += 1000 / CLIP_FPS; }
-      await sleep(Math.min(20, left));
-    }
+    for (let t = state.timer; t > 0; t--) { countEl.textContent = t; await sleep(1000); }
     countEl.textContent = '';
     const raw = captureRaw();
-    clip.push(captureClipFrame());
+    const shotAt = performance.now();
     state.raw.push(raw);
-    state.clips.push(clip);
+    await sleep(80);   // 셔터 순간 프레임이 버퍼에 들어갈 시간
+    const frames = camBuf.filter(fr => fr.t >= shotAt - VIDEO_SEC * 1000 - 100 && fr.t <= shotAt + 40);
+    state.clips.push({ shotAt, frames });
     flashEl.style.transition = 'none'; flashEl.style.opacity = 1;
     requestAnimationFrame(() => { flashEl.style.transition = 'opacity .4s ease-out'; flashEl.style.opacity = 0; });
     const t = document.createElement('canvas');
@@ -506,7 +512,7 @@ function compose() {
   drawLayout(result, state.raw.map(s => filteredCell(s, s.seed)));
 }
 
-// ---------- 움짤(동영상) 저장 ----------
+// ---------- 5초 영상 저장 ----------
 function pickVideoType() {
   for (const t of ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'])
     if (window.MediaRecorder && MediaRecorder.isTypeSupported(t)) return t;
@@ -515,33 +521,58 @@ function pickVideoType() {
 async function buildClipVideo(onProgress) {
   const type = pickVideoType();
   if (!type) throw new Error('이 브라우저는 동영상 저장을 지원하지 않아요. Chrome이나 Edge에서 열어 주세요.');
-  // 1) 컷마다 프레임에 필터 적용 (빛샘 위치는 사진과 같게)
-  const shots = state.clips.map((clip, i) => clip.map(fr => filteredCell(fr, state.raw[i].seed)));
-  const n = Math.min(...shots.map(c => c.length));
-  // 2) 앞으로 재생 → 거꾸로 재생 (부메랑), 2번 반복
-  const order = [];
-  for (let k = 0; k < n; k++) order.push(k);
-  for (let k = n - 2; k > 0; k--) order.push(k);
-  const seq = [...order, ...order, 0];
-  // 3) 캔버스를 녹화
+  if (state.clips.some(c => !c.frames.length)) throw new Error('영상 프레임이 없어요. 다시 찍어 주세요.');
+  const total = VIDEO_FPS * VIDEO_SEC;
+  // 1) 컷마다 5초 타임라인에 맞는 프레임을 골라 필터 적용 → JPEG로 보관 (진행률 0~60%)
+  const cells = [];   // cells[k][i] = k번째 프레임의 i번째 컷 (필터 적용된 ImageBitmap)
+  const caches = [];
+  const tmp = document.createElement('canvas');
+  const tmpCtx = tmp.getContext('2d', { willReadFrequently:true });
+  for (let k = 0; k < total; k++) cells.push([]);
+  let done = 0;
+  for (let i = 0; i < state.clips.length; i++) {
+    const { shotAt, frames } = state.clips[i];
+    const cache = new Map();
+    caches.push(cache);
+    for (let k = 0; k < total; k++) {
+      const target = shotAt - (total - 1 - k) * (1000 / VIDEO_FPS);
+      let fr = frames[0];
+      for (const x of frames) if (x.t <= target + 1) fr = x; else break;
+      if (!cache.has(fr)) {
+        tmp.width = fr.img.width; tmp.height = fr.img.height;
+        tmpCtx.putImageData(fr.img, 0, 0);
+        const out = filteredCell(tmp, state.raw[i].seed);
+        cache.set(fr, out.getContext('2d').getImageData(0, 0, out.width, out.height));
+        if (cache.size % 8 === 0) await sleep(0);   // 화면(진행률) 갱신
+      }
+      cells[k][i] = cache.get(fr);
+      onProgress && onProgress(0.6 * (++done) / (total * state.clips.length));
+    }
+  }
+  // 2) 1초에 15장씩 5초 동안 캔버스를 녹화 (진행률 60~100%)
   const canvas = document.createElement('canvas');
-  drawLayout(canvas, shots.map(c => c[0]), true);
+  // 컷 4장을 그릴 캔버스 (매 프레임 putImageData로 교체)
+  const cellCanvases = cells[0].map(img => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; return c; });
+  const show = k => { cells[k].forEach((img, i) => cellCanvases[i].getContext('2d').putImageData(img, 0, 0)); drawLayout(canvas, cellCanvases, true); };
+  show(0);
   const stream = canvas.captureStream(0);
   const track = stream.getVideoTracks()[0];
-  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 6000000 });
+  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 8000000 });
   const chunks = [];
   rec.ondataavailable = e => e.data.size && chunks.push(e.data);
-  const done = new Promise(r => rec.onstop = r);
+  const stopped = new Promise(r => rec.onstop = r);
   rec.start();
-  for (let idx = 0; idx < seq.length; idx++) {
-    const t0 = performance.now();
-    drawLayout(canvas, shots.map(c => c[seq[idx]]), true);
+  const t0 = performance.now();
+  for (let k = 0; k < total; k++) {
+    const due = t0 + k * (1000 / VIDEO_FPS);
+    if (performance.now() < due) await sleep(due - performance.now());
+    show(k);
     track.requestFrame();
-    onProgress && onProgress(idx / seq.length);
-    await sleep(Math.max(0, 1000 / CLIP_FPS - (performance.now() - t0)));
+    onProgress && onProgress(0.6 + 0.4 * (k + 1) / total);
   }
+  await sleep(1000 / VIDEO_FPS);
   rec.stop();
-  await done;
+  await stopped;
   return { blob: new Blob(chunks, { type: type.split(';')[0] }), ext: type.includes('mp4') ? 'mp4' : 'webm' };
 }
 async function saveClip() {
@@ -551,15 +582,31 @@ async function saveClip() {
   try {
     await sleep(30);
     const { blob, ext } = await buildClipVideo(p => btn.textContent = `만드는 중… ${Math.round(p * 100)}%`);
-    const a = document.createElement('a');
-    a.download = `hush.room-${Date.now()}.${ext}`;
-    a.href = URL.createObjectURL(blob);
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    downloadBlob(blob, `hush.room-${Date.now()}.${ext}`);
   } catch (e) {
     alert(e.message);
   }
-  btn.disabled = false; btn.textContent = '움짤 저장';
+  btn.disabled = false; btn.textContent = '영상 저장';
+}
+function downloadBlob(blob, name) {
+  const a = document.createElement('a');
+  a.download = name;
+  a.href = URL.createObjectURL(blob);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+// 4컷을 프레임 없이 한 장씩 따로 저장
+async function saveCuts() {
+  const btn = document.getElementById('saveCuts');
+  btn.disabled = true;
+  const stamp = Date.now();
+  for (let i = 0; i < state.raw.length; i++) {
+    const c = filteredCell(state.raw[i], state.raw[i].seed);
+    const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+    downloadBlob(blob, `hush.room-${stamp}-${i + 1}.png`);
+    await sleep(350);   // 브라우저가 연속 다운로드를 막지 않도록 간격
+  }
+  btn.disabled = false;
 }
 function showResult() {
   document.getElementById('booth').style.display = 'none';
@@ -628,6 +675,7 @@ document.getElementById('again').onclick = () => {
   thumbs.innerHTML = '';
 };
 document.getElementById('saveClip').onclick = saveClip;
+document.getElementById('saveCuts').onclick = saveCuts;
 document.getElementById('save').onclick = () => {
   const a = document.createElement('a');
   a.download = `hush.room-${Date.now()}.png`;
