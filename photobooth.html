@@ -18,11 +18,6 @@
   #count { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:120px; font-family:Georgia,serif; color:#fff; text-shadow:0 0 30px rgba(0,0,0,.6); pointer-events:none; }
   #flash { position:absolute; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity .35s ease-out; }
   #shotNo { position:absolute; top:12px; left:14px; font-size:13px; letter-spacing:.15em; color:#fff; opacity:.85; }
-  /* 포즈 제안: 화면 아래쪽 가운데 작은 말풍선 */
-  #pose { position:absolute; left:50%; bottom:16px; transform:translateX(-50%); padding:7px 14px; border-radius:999px;
-          background:rgba(0,0,0,.55); color:#fff; font-size:14px; letter-spacing:.02em; white-space:nowrap;
-          backdrop-filter:blur(4px); opacity:0; transition:opacity .3s; pointer-events:none; }
-  #pose.show { opacity:1; }
   /* 암실 현상: 붉은 안전등 아래에서 사진이 천천히 떠오름 */
   body.darkroom { background:radial-gradient(ellipse at 50% 35%, #3b0a0a 0%, #160404 60%, #0c0202 100%); }
   body.darkroom header { opacity:.35; transition:opacity .6s; }
@@ -90,7 +85,6 @@
     <div class="stage">
       <canvas id="preview"></canvas>
       <div id="shotNo"></div>
-      <div id="pose"></div>
       <div id="count"></div>
       <div id="flash"></div>
     </div>
@@ -117,14 +111,6 @@
     <div class="group">
       <h3>타이머</h3>
       <div class="opts" id="timers"></div>
-    </div>
-    <div class="group">
-      <h3>포즈 제안</h3>
-      <div class="opts" id="poses"></div>
-    </div>
-    <div class="group">
-      <h3>효과음</h3>
-      <div class="opts" id="sounds"></div>
     </div>
     <div class="group">
       <h3>화면 조명</h3>
@@ -171,56 +157,10 @@ const LAYOUTS = {
   grid:  { name:'2 × 2', cellAspect: 3/4 },
   strip: { name:'1 × 4', cellAspect: 4/3 },
 };
-const FRAMES = { '#0b0b0b':'#e8e8e8', '#f4f1ea':'#333', '#ffffff':'#333', '#e9d8d6':'#5a4040' };
+const FRAMES = { '#0b0b0b':'#e8e8e8', '#ffffff':'#333' };   // 프레임 색 : 글씨 색
 const TIMERS = { 3:'3초', 5:'5초' };
 const LIGHTS = { on:'켜기', off:'끄기' };
-const POSE_OPTS = { on:'켜기', off:'끄기' };
-const SOUND_OPTS = { on:'켜기', off:'끄기' };
-// 노트북 앞에 앉아서 할 수 있는 포즈 (얼굴·손·상체 위주, 1명이든 2명이든 가능)
-const POSES = [
-  '쉿, 검지를 입술에', '눈 감고 3초', '턱 괴기', '한 손으로 얼굴 반 가리기',
-  '카메라 말고 옆 보기', '머리카락 넘기기', '볼 부풀리기', '윙크',
-  '고개 살짝 기울이기', '렌즈에 가까이 다가가기', '멀리 기대 앉기', '손가락 하트',
-  '입술 삐죽', '놀란 척', '웃음 참기', '멍때리기',
-  '양손으로 볼 감싸기', '손가락으로 프레임 만들기', '위를 올려다보기', '아래 내려다보기',
-  '하품하는 척', '손등에 턱 올리기', '눈만 빼꼼 (손으로 입 가리기)', '어깨 너머로 돌아보기',
-  '둘이면 볼 맞대기', '둘이면 귓속말하는 척', '둘이면 서로 보기', '둘이면 이마 맞대기',
-];
-function pickPoses(n) {
-  const pool = [...POSES];
-  for (let i = pool.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [pool[i], pool[j]] = [pool[j], pool[i]]; }
-  return pool.slice(0, n);
-}
 
-// ---- 효과음 (파일 없이 Web Audio로 합성) ----
-let audioCtx = null;
-function audio() {
-  if (state.sound !== 'on') return null;
-  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  if (audioCtx.state === 'suspended') audioCtx.resume();
-  return audioCtx;
-}
-function noiseBurst(ac, at, dur, freq, gain) {
-  const len = Math.ceil(ac.sampleRate * dur);
-  const buf = ac.createBuffer(1, len, ac.sampleRate), ch = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3);
-  const src = ac.createBufferSource(); src.buffer = buf;
-  const bp = ac.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = freq; bp.Q.value = 0.9;
-  const g = ac.createGain(); g.gain.value = gain;
-  src.connect(bp).connect(g).connect(ac.destination);
-  src.start(at);
-}
-function playShutter() {   // 찰칵 (셔터 열림 + 닫힘)
-  const ac = audio(); if (!ac) return;
-  const t = ac.currentTime;
-  noiseBurst(ac, t, 0.035, 2600, 0.9);
-  noiseBurst(ac, t + 0.07, 0.05, 1500, 0.7);
-}
-function playWind() {   // 필름 감기 (드르륵)
-  const ac = audio(); if (!ac) return;
-  const t = ac.currentTime;
-  for (let i = 0; i < 7; i++) noiseBurst(ac, t + 0.12 + i * 0.045, 0.02, 3800, 0.22);
-}
 const ZOOMS = { 1:'1x', 1.5:'1.5x' };
 
 // 기본 LUT 필터 (.cube 파일을 변환해서 페이지 안에 넣어 둠)
@@ -242,7 +182,7 @@ const BUILTIN_LUTS = [
 
 const state = {
   filter: 'bw',   // 페이지를 열면 항상 noir로 시작
-  layout:'grid', frame:'#0b0b0b', timer:3, light:'on', pose:'on', sound:'on', zoom:1, clips:[], shooting:false, raw:[],
+  layout:'grid', frame:'#0b0b0b', timer:3, light:'on', zoom:1, clips:[], shooting:false, raw:[],
   filters: BUILTIN_LUTS,
 };
 if (!BUILTIN[state.filter] && !state.filters.find(f => f.id === state.filter)) state.filter = 'bw';
@@ -505,22 +445,16 @@ async function shoot() {
   thumbs.innerHTML = '';
   document.getElementById('start').disabled = true;
   if (state.light === 'on') { document.body.classList.add('lit'); await sleep(600); }   // 웹캠 노출이 밝아진 조명에 적응할 시간
-  const poseEl = document.getElementById('pose');
-  const poses = pickPoses(4);
   for (let n = 1; n <= 4; n++) {
     shotNoEl.textContent = `${n} / 4`;
-    if (state.pose === 'on') { poseEl.textContent = poses[n - 1]; poseEl.classList.add('show'); }
     for (let t = state.timer; t > 0; t--) { countEl.textContent = t; await sleep(1000); }
     countEl.textContent = '';
     const raw = captureRaw();
-    playShutter();
-    poseEl.classList.remove('show');
     const shotAt = performance.now();
     state.raw.push(raw);
     await sleep(80);   // 셔터 순간 프레임이 버퍼에 들어갈 시간
     const frames = camBuf.filter(fr => fr.t >= shotAt - VIDEO_SEC * 1000 - 100 && fr.t <= shotAt + 40);
     state.clips.push({ shotAt, frames });
-    if (n < 4) setTimeout(playWind, 250);
     flashEl.style.transition = 'none'; flashEl.style.opacity = 1;
     requestAnimationFrame(() => { flashEl.style.transition = 'opacity .4s ease-out'; flashEl.style.opacity = 0; });
     const t = document.createElement('canvas');
@@ -745,8 +679,6 @@ function refreshUI() {
   buildOpts(document.getElementById('layouts'), LAYOUTS, 'layout', () => { if (!state.shooting) { sizePreview(); thumbs.innerHTML=''; } });
   buildOpts(document.getElementById('timers'), TIMERS, 'timer');
   buildOpts(document.getElementById('lights'), LIGHTS, 'light');
-  buildOpts(document.getElementById('poses'), POSE_OPTS, 'pose');
-  buildOpts(document.getElementById('sounds'), SOUND_OPTS, 'sound');
   buildOpts(document.getElementById('zooms'), ZOOMS, 'zoom');
   buildSwatches(document.getElementById('frames'));
   buildSwatches(document.getElementById('frames2'), compose);
