@@ -1,4 +1,4 @@
-# photobooth
+# hush.room
 
 노트북 카메라로 찍는 4컷 웹 포토부스.
 
@@ -10,7 +10,8 @@
 
 - 4컷 연속 촬영 (3초 / 5초 카운트다운, 플래시 효과)
 - 레이아웃: 2 × 2, 1 × 4 스트립
-- 프레임 색상, 하단에 photobooth 로고 + 날짜
+- 프레임 색상, 하단에 hush.room 로고
+- 마지막 컷에 필름 카메라 날짜 스탬프 (주황색 7-세그먼트 숫자)
 - 화면 조명: 촬영하는 동안 화면을 하얗게 밝혀 얼굴에 정면 조명
 - 웹캠 보정: 노이즈 줄이기 + 밝기·대비 자동 맞춤 (LUT 적용 전)
 - 줌 1x / 2x (고른 비율 그대로 가운데 확대)
@@ -45,3 +46,7 @@ node add-lut.js <파일.cube> "<버튼 이름>" grain=10 bloom=15 vignette=20
 | `id` | | 버튼 ID 지정 (같은 이름/ID면 교체) |
 
 3D LUT(`.cube`)만 지원해요.
+
+## 폰트
+
+사진 하단의 `hush.room` 로고는 [양진체](https://www.behance.net/typo-yj) (YANGJIN KIM, SIL Open Font License 1.1)의 영문·숫자 부분만 잘라서 `photobooth.html`에 넣었어요.
