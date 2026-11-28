@@ -2,7 +2,7 @@
 
 노트북 카메라로 찍는 4컷 웹 포토부스.
 
-**바로 쓰기: https://yooyunwoo.github.io/photobooth/**
+**바로 쓰기: https://yooyunwoo.github.io/hush.room/**
 
 설치 없이 `photobooth.html`을 브라우저(Chrome/Edge)로 열고 카메라 권한을 허용하면 바로 쓸 수 있어요.
 
