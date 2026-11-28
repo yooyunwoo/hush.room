@@ -35,10 +35,10 @@
   .big:disabled { opacity:.4; cursor:default; }
   .ghost { background:transparent; color:var(--text); border:1px solid var(--line); margin-top:8px; }
   .hint { color:var(--muted); font-size:12px; margin-top:8px; text-align:center; }
-  #resultWrap { display:none; flex-direction:column; align-items:center; gap:14px; padding:10px 20px 40px; }
-  #result { max-width:min(90vw, 520px); max-height:80vh; box-shadow:0 10px 40px rgba(0,0,0,.6); }
-  .row { display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
-  .row .big { width:auto; padding:12px 26px; margin-top:0; }
+  /* 결과 화면: 왼쪽 사진, 오른쪽 패널 (촬영 화면과 같은 구성) */
+  #resultWrap { display:none; gap:28px; justify-content:center; align-items:flex-start; padding:20px; flex-wrap:wrap; }
+  #result { display:block; flex:none; border-radius:4px; box-shadow:0 10px 40px rgba(0,0,0,.6); }
+  #resultWrap .opt { padding:11px 6px; }
   .editor { border:1px solid var(--line); border-radius:6px; padding:12px; background:#181818; }
   .editor h4 { margin:0 0 8px; font-size:13px; font-weight:600; }
   .sl { margin:10px 0; font-size:12px; }
@@ -57,7 +57,6 @@
   body.lit header, body.lit .panel, body.lit #thumbs { opacity:.06; transition:opacity .3s; }
   body.lit .stage { box-shadow:0 0 0 30px #fff, 0 0 160px 90px #fff; }
   #err { color:#f88; text-align:center; padding:10px; display:none; }
-  #filters2 { display:flex; flex-wrap:wrap; gap:6px; justify-content:center; max-width:560px; }
 </style>
 </head>
 <body>
@@ -110,15 +109,26 @@
 
 <div id="resultWrap">
   <canvas id="result"></canvas>
-  <div class="row">
-    <button class="big" id="save">사진 저장</button>
-    <button class="big ghost" id="saveClip">영상 저장</button>
-    <button class="big ghost" id="saveCuts">컷 따로 저장</button>
+  <div class="panel">
+    <div class="group">
+      <h3>색감</h3>
+      <div class="opts" id="filters2"></div>
+    </div>
+    <div class="group">
+      <h3>프레임</h3>
+      <div class="swatches" id="frames2"></div>
+    </div>
+    <div class="group">
+      <h3>저장</h3>
+      <button class="big" id="save">사진 저장</button>
+      <div class="row2">
+        <button class="opt" id="saveClip">영상 저장</button>
+        <button class="opt" id="saveCuts">컷 따로 저장</button>
+      </div>
+    </div>
     <button class="big ghost" id="again">다시 찍기</button>
   </div>
-  <div class="hint">색감·프레임을 바꾸면 결과에도 바로 반영돼요</div>
-  <div id="filters2"></div>
-  <div class="swatches" id="frames2"></div>
+</div>
 </div>
 
 <video id="video" autoplay playsinline muted style="display:none"></video>
@@ -512,7 +522,16 @@ function drawLayout(canvas, cells, even = false) {
 function compose() {
   if (!state.raw.length) return;
   drawLayout(result, state.raw.map(s => filteredCell(s, s.seed)));
+  fitResult();
 }
+// 결과 사진을 화면에 맞게 (비율 유지)
+function fitResult() {
+  const maxW = Math.min(window.innerWidth * 0.7, 560), maxH = window.innerHeight - 140;
+  const k = Math.min(maxW / result.width, maxH / result.height, 1);
+  result.style.width = Math.round(result.width * k) + 'px';
+  result.style.height = Math.round(result.height * k) + 'px';
+}
+window.addEventListener('resize', () => resultShown() && fitResult());
 
 // ---------- 5초 영상 저장 ----------
 function pickVideoType() {
