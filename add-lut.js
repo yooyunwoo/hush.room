@@ -1,12 +1,12 @@
 // .cube LUT 파일을 photobooth.html의 기본 필터로 넣는 스크립트
-// 사용법: node add-lut.js <파일.cube> "<버튼 이름>" [grain=0~40] [bloom=0~60] [halation=0~60] [leak=0~100] [vignette=0~70] [strength=0~100] [id=버튼ID]
+// 사용법: node add-lut.js <파일.cube> "<버튼 이름>" [grain=0~40] [bloom=0~60] [halation=0~60] [leak=0~100] [vignette=0~70] [strength=0~100] [deyellow=0~100] [id=버튼ID]
 //   grain 필름 입자 · bloom 뽀얀 번짐 · halation 밝은 곳 붉은 빛 번짐 · leak 빛샘 · vignette 가장자리 어둡게 · strength LUT 강도
 const fs = require('fs');
 const path = require('path');
 
 const [file, name, ...opts] = process.argv.slice(2);
 if (!file || !name) { console.error('사용법: node add-lut.js <파일.cube> "<버튼 이름>" grain=10 halation=20 leak=30 ...'); process.exit(1); }
-const params = { strength:100, grain:0, bloom:0, halation:0, leak:0, vignette:0 };
+const params = { strength:100, grain:0, bloom:0, halation:0, leak:0, vignette:0, deyellow:0 };
 let customId = null;
 for (const o of opts) {
   const [k, v] = o.split("=");
