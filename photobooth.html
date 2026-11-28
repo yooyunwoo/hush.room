@@ -30,7 +30,6 @@
   .swatches { display:flex; gap:10px; }
   .sw { width:30px; height:30px; border-radius:50%; border:2px solid var(--line); cursor:pointer; }
   .sw.on { border-color:#fff; outline:2px solid #fff; outline-offset:2px; }
-  input[type=text] { width:100%; background:#111; color:var(--text); border:1px solid var(--line); border-radius:4px; padding:9px; font-family:inherit; }
   .big { width:100%; padding:14px; font-size:15px; letter-spacing:.2em; background:#fff; color:#111; border:none; border-radius:4px; cursor:pointer; font-family:inherit; font-weight:600; }
   .big:disabled { opacity:.4; cursor:default; }
   .ghost { background:transparent; color:var(--text); border:1px solid var(--line); margin-top:8px; }
@@ -38,7 +37,7 @@
   #resultWrap { display:none; flex-direction:column; align-items:center; gap:14px; padding:10px 20px 40px; }
   #result { max-width:min(90vw, 520px); max-height:80vh; box-shadow:0 10px 40px rgba(0,0,0,.6); }
   .row { display:flex; gap:10px; }
-  .row .big { width:auto; padding:12px 26px; }
+  .row .big { width:auto; padding:12px 26px; margin-top:0; }
   .editor { border:1px solid var(--line); border-radius:6px; padding:12px; background:#181818; }
   .editor h4 { margin:0 0 8px; font-size:13px; font-weight:600; }
   .sl { margin:10px 0; font-size:12px; }
@@ -92,8 +91,8 @@
       <div class="swatches" id="frames"></div>
     </div>
     <div class="group">
-      <h3>문구 (선택)</h3>
-      <input type="text" id="caption" placeholder="예: with you ♡" maxlength="30">
+      <h3>줌</h3>
+      <div class="opts" id="zooms"></div>
     </div>
     <div class="group">
       <h3>타이머</h3>
@@ -112,7 +111,8 @@
 <div id="resultWrap">
   <canvas id="result"></canvas>
   <div class="row">
-    <button class="big" id="save">저장하기</button>
+    <button class="big" id="save">사진 저장</button>
+    <button class="big ghost" id="saveClip">움짤 저장</button>
     <button class="big ghost" id="again">다시 찍기</button>
   </div>
   <div class="hint">색감·프레임을 바꾸면 결과에도 바로 반영돼요</div>
@@ -132,6 +132,7 @@ const LAYOUTS = {
 const FRAMES = { '#0b0b0b':'#e8e8e8', '#f4f1ea':'#333', '#ffffff':'#333', '#e9d8d6':'#5a4040' };
 const TIMERS = { 3:'3초', 5:'5초' };
 const LIGHTS = { on:'켜기', off:'끄기' };
+const ZOOMS = { 1:'1x', 2:'2x' };
 
 // 기본 LUT 필터 (.cube 파일을 변환해서 페이지 안에 넣어 둠)
 // { id, name, size, data: base64(8bit RGB, R이 가장 빠르게 변하는 .cube 순서),
@@ -150,7 +151,7 @@ const BUILTIN_LUTS = [
 
 const state = {
   filter: localStorage.getItem('pb_selected') || 'bw',
-  layout:'grid', frame:'#0b0b0b', timer:3, light:'on', shooting:false, raw:[],
+  layout:'grid', frame:'#0b0b0b', timer:3, light:'on', zoom:1, clips:[], shooting:false, raw:[],
   filters: BUILTIN_LUTS,
 };
 if (!BUILTIN[state.filter] && !state.filters.find(f => f.id === state.filter)) state.filter = 'bw';
@@ -326,6 +327,7 @@ function renderFrame(ctx, w, h, filter, seed = 0) {
   const target = w / h;
   let sw = vw, sh = vh;
   if (vw / vh > target) sw = vh * target; else sh = vw / target;
+  sw /= state.zoom; sh /= state.zoom;   // 디지털 줌 (가운데 기준으로 잘라서 확대)
   const sx = (vw - sw) / 2, sy = (vh - sh) / 2;
   ctx.save();
   ctx.translate(w, 0); ctx.scale(-1, 1);
@@ -368,6 +370,14 @@ const flashEl = document.getElementById('flash');
 const shotNoEl = document.getElementById('shotNo');
 const thumbs = document.getElementById('thumbs');
 
+const CLIP_FPS = 8, CLIP_SEC = 1.5;   // 셔터 직전 1.5초를 초당 8장으로 저장
+function captureClipFrame() {
+  const a = LAYOUTS[state.layout].cellAspect;
+  const c = document.createElement('canvas');
+  c.height = 400; c.width = Math.round(400 * a / 2) * 2;
+  renderFrame(c.getContext('2d'), c.width, c.height, 'none');
+  return c;
+}
 function captureRaw() {
   const a = LAYOUTS[state.layout].cellAspect;
   const H = Math.min(video.videoHeight, 900);
@@ -380,16 +390,27 @@ function captureRaw() {
 
 async function shoot() {
   if (state.shooting || !video.videoWidth) return;
-  state.shooting = true; state.raw = [];
+  state.shooting = true; state.raw = []; state.clips = [];
   thumbs.innerHTML = '';
   document.getElementById('start').disabled = true;
   if (state.light === 'on') { document.body.classList.add('lit'); await sleep(600); }   // 웹캠 노출이 밝아진 조명에 적응할 시간
   for (let n = 1; n <= 4; n++) {
     shotNoEl.textContent = `${n} / 4`;
-    for (let t = state.timer; t > 0; t--) { countEl.textContent = t; await sleep(1000); }
+    // 카운트다운 (마지막 1.5초는 움짤용 프레임도 저장)
+    const clip = [], total = state.timer * 1000, start = performance.now();
+    let nextClip = start + total - CLIP_SEC * 1000;
+    while (true) {
+      const now = performance.now(), left = total - (now - start);
+      if (left <= 0) break;
+      countEl.textContent = Math.ceil(left / 1000);
+      if (now >= nextClip) { clip.push(captureClipFrame()); nextClip += 1000 / CLIP_FPS; }
+      await sleep(Math.min(20, left));
+    }
     countEl.textContent = '';
     const raw = captureRaw();
+    clip.push(captureClipFrame());
     state.raw.push(raw);
+    state.clips.push(clip);
     flashEl.style.transition = 'none'; flashEl.style.opacity = 1;
     requestAnimationFrame(() => { flashEl.style.transition = 'opacity .4s ease-out'; flashEl.style.opacity = 0; });
     const t = document.createElement('canvas');
@@ -408,40 +429,96 @@ async function shoot() {
 // ================= 결과 합성 =================
 const result = document.getElementById('result');
 const resultShown = () => document.getElementById('resultWrap').style.display === 'flex';
-function compose() {
-  const shots = state.raw;
-  if (!shots.length) return;
-  const cw = shots[0].width, ch = shots[0].height;
+function filteredCell(src, seed) {
+  const c = document.createElement('canvas');
+  c.width = src.width; c.height = src.height;
+  const x = c.getContext('2d', { willReadFrequently:true });
+  x.drawImage(src, 0, 0);
+  applyFilter(x, c.width, c.height, state.filter, seed);
+  return c;
+}
+// 4컷 + 프레임 + 하단 로고/날짜를 canvas에 그림 (cells: 필터 적용된 컷 4장)
+function drawLayout(canvas, cells, even = false) {
+  const cw = cells[0].width, ch = cells[0].height;
   const grid = state.layout === 'grid';
   const m = Math.round(cw * 0.06), gap = Math.round(cw * 0.04), foot = Math.round(cw * (grid ? 0.22 : 0.32));
   const cols = grid ? 2 : 1, rows = grid ? 2 : 4;
-  result.width = m*2 + cols*cw + (cols-1)*gap;
-  result.height = m*2 + rows*ch + (rows-1)*gap + foot;
-  const ctx = result.getContext('2d');
-  ctx.fillStyle = state.frame; ctx.fillRect(0, 0, result.width, result.height);
-
-  const cell = document.createElement('canvas'); cell.width = cw; cell.height = ch;
-  const cctx = cell.getContext('2d', { willReadFrequently:true });
-  shots.forEach((s, i) => {
-    cctx.clearRect(0, 0, cw, ch);
-    cctx.drawImage(s, 0, 0);
-    applyFilter(cctx, cw, ch, state.filter, s.seed);
-    const x = m + (i % cols) * (cw + gap), y = m + Math.floor(i / cols) * (ch + gap);
-    ctx.drawImage(cell, x, y);
-  });
-
-  const ink = FRAMES[state.frame];
+  let W = m*2 + cols*cw + (cols-1)*gap, H = m*2 + rows*ch + (rows-1)*gap + foot;
+  if (even) { W += W % 2; H += H % 2; }   // 동영상 인코더는 짝수 크기가 필요
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = state.frame; ctx.fillRect(0, 0, W, H);
+  cells.forEach((c, i) => ctx.drawImage(c, m + (i % cols) * (cw + gap), m + Math.floor(i / cols) * (ch + gap)));
   const now = new Date();
   const date = `${now.getFullYear()}.${String(now.getMonth()+1).padStart(2,'0')}.${String(now.getDate()).padStart(2,'0')}`;
-  const cap = document.getElementById('caption').value.trim();
-  const baseY = result.height - m - foot/2 + gap/2;
-  ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const baseY = H - m - foot/2 + gap/2;
+  ctx.fillStyle = FRAMES[state.frame]; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.font = `italic ${Math.round(cw*0.075)}px Georgia, "Times New Roman", serif`;
-  ctx.fillText(cap || 'photobooth', result.width/2, baseY - cw*0.03);
+  ctx.fillText('photobooth', W/2, baseY - cw*0.03);
   ctx.font = `${Math.round(cw*0.04)}px "Courier New", monospace`;
   ctx.globalAlpha = 0.7;
-  ctx.fillText(date, result.width/2, baseY + cw*0.06);
+  ctx.fillText(date, W/2, baseY + cw*0.06);
   ctx.globalAlpha = 1;
+}
+function compose() {
+  if (!state.raw.length) return;
+  drawLayout(result, state.raw.map(s => filteredCell(s, s.seed)));
+}
+
+// ---------- 움짤(동영상) 저장 ----------
+function pickVideoType() {
+  for (const t of ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'])
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(t)) return t;
+  return null;
+}
+async function buildClipVideo(onProgress) {
+  const type = pickVideoType();
+  if (!type) throw new Error('이 브라우저는 동영상 저장을 지원하지 않아요. Chrome이나 Edge에서 열어 주세요.');
+  // 1) 컷마다 프레임에 필터 적용 (빛샘 위치는 사진과 같게)
+  const shots = state.clips.map((clip, i) => clip.map(fr => filteredCell(fr, state.raw[i].seed)));
+  const n = Math.min(...shots.map(c => c.length));
+  // 2) 앞으로 재생 → 거꾸로 재생 (부메랑), 2번 반복
+  const order = [];
+  for (let k = 0; k < n; k++) order.push(k);
+  for (let k = n - 2; k > 0; k--) order.push(k);
+  const seq = [...order, ...order, 0];
+  // 3) 캔버스를 녹화
+  const canvas = document.createElement('canvas');
+  drawLayout(canvas, shots.map(c => c[0]), true);
+  const stream = canvas.captureStream(0);
+  const track = stream.getVideoTracks()[0];
+  const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 6000000 });
+  const chunks = [];
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  const done = new Promise(r => rec.onstop = r);
+  rec.start();
+  for (let idx = 0; idx < seq.length; idx++) {
+    const t0 = performance.now();
+    drawLayout(canvas, shots.map(c => c[seq[idx]]), true);
+    track.requestFrame();
+    onProgress && onProgress(idx / seq.length);
+    await sleep(Math.max(0, 1000 / CLIP_FPS - (performance.now() - t0)));
+  }
+  rec.stop();
+  await done;
+  return { blob: new Blob(chunks, { type: type.split(';')[0] }), ext: type.includes('mp4') ? 'mp4' : 'webm' };
+}
+async function saveClip() {
+  const btn = document.getElementById('saveClip');
+  if (!state.clips.length) return;
+  btn.disabled = true; btn.textContent = '만드는 중…';
+  try {
+    await sleep(30);
+    const { blob, ext } = await buildClipVideo(p => btn.textContent = `만드는 중… ${Math.round(p * 100)}%`);
+    const a = document.createElement('a');
+    a.download = `photobooth-${Date.now()}.${ext}`;
+    a.href = URL.createObjectURL(blob);
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  } catch (e) {
+    alert(e.message);
+  }
+  btn.disabled = false; btn.textContent = '움짤 저장';
 }
 function showResult() {
   document.getElementById('booth').style.display = 'none';
@@ -475,7 +552,7 @@ function buildOpts(el, map, key, onChange) {
     const b = document.createElement('button');
     b.className = 'opt' + (String(state[key]) === String(k) ? ' on' : '');
     b.textContent = typeof v === 'string' ? v : v.name;
-    b.onclick = () => { state[key] = key === 'timer' ? +k : k; refreshUI(); onChange && onChange(); };
+    b.onclick = () => { state[key] = (key === 'timer' || key === 'zoom') ? +k : k; refreshUI(); onChange && onChange(); };
     el.appendChild(b);
   });
 }
@@ -495,6 +572,7 @@ function refreshUI() {
   buildOpts(document.getElementById('layouts'), LAYOUTS, 'layout', () => { if (!state.shooting) { sizePreview(); thumbs.innerHTML=''; } });
   buildOpts(document.getElementById('timers'), TIMERS, 'timer');
   buildOpts(document.getElementById('lights'), LIGHTS, 'light');
+  buildOpts(document.getElementById('zooms'), ZOOMS, 'zoom');
   buildSwatches(document.getElementById('frames'));
   buildSwatches(document.getElementById('frames2'), compose);
 }
@@ -508,6 +586,7 @@ document.getElementById('again').onclick = () => {
   document.getElementById('booth').style.display = 'flex';
   thumbs.innerHTML = '';
 };
+document.getElementById('saveClip').onclick = saveClip;
 document.getElementById('save').onclick = () => {
   const a = document.createElement('a');
   a.download = `photobooth-${Date.now()}.png`;
